@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-obsidian: #090e12;
+  --color-surface: #10171d;
+  --color-surface-elevated: #141d24;
+  --color-ivory: #f5f2ea;
+  --color-muted: #9aa3a8;
+  --color-gold: #d8b26e;
+  --color-gold-bright: #ebd09c;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #090e12;
+    color: #f5f2ea;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    text-wrap: balance;
+  }
+}
+
+@keyframes bulbTwinkle {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  45% {
+    opacity: 0.42;
+    transform: scale(0.92);
+  }
+  70% {
+    opacity: 0.88;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes gentleReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sealFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-bulb-a {
+  animation: bulbTwinkle 3.2s ease-in-out infinite;
+}
+
+.animate-bulb-b {
+  animation: bulbTwinkle 2.6s ease-in-out infinite 0.9s;
+}
+
+.animate-bulb-c {
+  animation: bulbTwinkle 3.8s ease-in-out infinite 1.7s;
+}
+
+.animate-card-reveal {
+  animation: gentleReveal 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-card-reveal-delayed {
+  opacity: 0;
+  animation: gentleReveal 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.18s forwards;
+}
+
+.animate-card-reveal-late {
+  opacity: 0;
+  animation: gentleReveal 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.36s forwards;
+}
+
+.animate-seal-float {
+  animation: sealFloat 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bulb-a,
+  .animate-bulb-b,
+  .animate-bulb-c,
+  .animate-card-reveal,
+  .animate-card-reveal-delayed,
+  .animate-card-reveal-late,
+  .animate-seal-float {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

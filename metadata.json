@@ -1,0 +1,6 @@
+{
+  "name": "Noel Atelier",
+  "description": "Create custom animated Christmas and New Year greeting cards with falling snow, twinkling fairy lights, and shareable live links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
