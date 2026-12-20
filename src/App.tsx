@@ -1,81 +1,293 @@
-import { useEffect, useState } from 'react';
-import { Monitor, Smartphone, Mail, MailOpen, RotateCcw } from 'lucide-react';
-import type { CardConfig, CardTheme, SavedCardRecord } from './types/card';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BrowserRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { AlertCircle, Check, Info } from 'lucide-react';
+import type {
+  CardConfig,
+  CardTemplate,
+  RecentDesignItem,
+  SavedCardRecord,
+  ToastNotice,
+} from './types/card';
 import {
-  CARD_THEMES,
+  DEFAULT_BG_SETTINGS,
   DEFAULT_CARD_CONFIG,
+  INITIAL_RECENTS,
   INITIAL_SAVED_CARDS,
 } from './data/presets';
 import { buildShareUrl, readCardFromUrl } from './utils/shareLink';
 import { CardExperience } from './components/CardExperience';
-import { StudioPanel } from './components/StudioPanel';
-import { SavedCardsSection } from './components/SavedCardsSection';
-import { SellerKitSection } from './components/SellerKitSection';
+import { SiteLayout } from './components/SiteLayout';
+import { HomePage } from './pages/HomePage';
+import { StudioPage } from './pages/StudioPage';
+import { TemplatesPage } from './pages/TemplatesPage';
+import { SavedCardsPage } from './pages/SavedCardsPage';
+import { SellerKitPage } from './pages/SellerKitPage';
+import { ContactPage } from './pages/ContactPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 
-const STORAGE_KEY = 'noel_atelier_saved_cards_v1';
+const STORAGE_SAVED = 'noel_atelier_saved_cards_v3';
+const STORAGE_SAVED_V2 = 'noel_atelier_saved_cards_v2';
+const STORAGE_DRAFT = 'noel_atelier_draft_v3';
+const STORAGE_FAVS = 'noel_atelier_favorites_v3';
+const STORAGE_RECENTS = 'noel_atelier_recents_v3';
+
+function getRouterBasename(): string | undefined {
+  const rawBase = import.meta.env.BASE_URL || '/';
+  if (rawBase === '/' || rawBase === './') return undefined;
+  return rawBase.replace(/\/+$/, '');
+}
+
+function normalizeConfig(raw: Partial<CardConfig> | undefined): CardConfig {
+  if (!raw || typeof raw !== 'object') return DEFAULT_CARD_CONFIG;
+  return {
+    ...DEFAULT_CARD_CONFIG,
+    ...raw,
+    bgSettings: {
+      ...DEFAULT_BG_SETTINGS,
+      ...(raw.bgSettings || {}),
+    },
+    extraTexts: Array.isArray(raw.extraTexts) ? raw.extraTexts : [],
+    stickers: Array.isArray(raw.stickers) ? raw.stickers : [],
+  };
+}
 
 function loadSavedCards(): SavedCardRecord[] {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_SAVED_CARDS;
-    const parsed = JSON.parse(raw) as SavedCardRecord[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_SAVED_CARDS;
+    const rawV3 = window.localStorage.getItem(STORAGE_SAVED);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3) as SavedCardRecord[];
+      if (Array.isArray(parsed)) {
+        return parsed.map((r) => ({ ...r, config: normalizeConfig(r.config) }));
+      }
+    }
+    const rawV2 = window.localStorage.getItem(STORAGE_SAVED_V2);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as SavedCardRecord[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((r) => ({ ...r, config: normalizeConfig(r.config) }));
+      }
+    }
+    return INITIAL_SAVED_CARDS;
   } catch {
     return INITIAL_SAVED_CARDS;
   }
 }
 
-export default function App() {
+function loadDraft(): CardConfig {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_DRAFT);
+    if (!raw) return DEFAULT_CARD_CONFIG;
+    return normalizeConfig(JSON.parse(raw) as Partial<CardConfig>);
+  } catch {
+    return DEFAULT_CARD_CONFIG;
+  }
+}
+
+function loadFavorites(): string[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_FAVS);
+    if (!raw) return ['classic-grand-tree', 'luxury-fireside-gold'];
+    const parsed = JSON.parse(raw) as string[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadRecents(): RecentDesignItem[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_RECENTS);
+    if (!raw) return INITIAL_RECENTS;
+    const parsed = JSON.parse(raw) as RecentDesignItem[];
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.map((r) => ({ ...r, config: normalizeConfig(r.config) }));
+    }
+    return INITIAL_RECENTS;
+  } catch {
+    return INITIAL_RECENTS;
+  }
+}
+
+function NoelAtelierShell() {
+  const navigate = useNavigate();
+  const returnUrlRef = useRef<string | null>(null);
+
   const [viewerConfig, setViewerConfig] = useState<CardConfig | null>(() =>
     typeof window !== 'undefined' ? readCardFromUrl() : null
   );
-  const [config, setConfig] = useState<CardConfig>(DEFAULT_CARD_CONFIG);
+  const [config, setConfig] = useState<CardConfig>(() =>
+    typeof window !== 'undefined' ? loadDraft() : DEFAULT_CARD_CONFIG
+  );
+  const [undoStack, setUndoStack] = useState<CardConfig[]>([]);
+  const [redoStack, setRedoStack] = useState<CardConfig[]>([]);
   const [savedCards, setSavedCards] = useState<SavedCardRecord[]>(() =>
     typeof window !== 'undefined' ? loadSavedCards() : INITIAL_SAVED_CARDS
   );
-  const [previewAspect, setPreviewAspect] = useState<'desktop' | 'mobile'>('desktop');
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
+    typeof window !== 'undefined' ? loadFavorites() : []
+  );
+  const [recents, setRecents] = useState<RecentDesignItem[]>(() =>
+    typeof window !== 'undefined' ? loadRecents() : INITIAL_RECENTS
+  );
+
+  const [cardSide, setCardSide] = useState<'front' | 'inside'>('front');
   const [envelopeOpen, setEnvelopeOpen] = useState<boolean>(true);
-  const [saveFeedback, setSaveFeedback] = useState<boolean>(false);
+  const [replaySignal, setReplaySignal] = useState<number>(0);
+  const [pageSnowOn, setPageSnowOn] = useState<boolean>(true);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+
+  const notify = useCallback(
+    (tone: 'success' | 'error' | 'info', message: string) => {
+      const id = Date.now();
+      setToast({ id, tone, message });
+      window.setTimeout(() => {
+        setToast((current) => (current?.id === id ? null : current));
+      }, 3200);
+    },
+    []
+  );
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(savedCards));
+      window.localStorage.setItem(STORAGE_DRAFT, JSON.stringify(config));
     } catch {
-      // Ignore quota errors
+      // Ignore storage quota issues
     }
-  }, [savedCards]);
+  }, [config]);
 
   useEffect(() => {
-    const onPopState = () => {
-      setViewerConfig(readCardFromUrl());
-    };
+    try {
+      window.localStorage.setItem(STORAGE_SAVED, JSON.stringify(savedCards));
+    } catch {
+      notify('error', 'Browser storage is full. Remove old cards to save more.');
+    }
+  }, [savedCards, notify]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_FAVS, JSON.stringify(favoriteIds));
+    } catch {
+      // Ignore
+    }
+  }, [favoriteIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_RECENTS, JSON.stringify(recents));
+    } catch {
+      // Ignore
+    }
+  }, [recents]);
+
+  useEffect(() => {
+    const onPopState = () => setViewerConfig(readCardFromUrl());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   useEffect(() => {
-    if (!config.envelopeReveal) {
-      setEnvelopeOpen(true);
-    }
+    if (!config.envelopeReveal) setEnvelopeOpen(true);
   }, [config.envelopeReveal]);
+
+  const applyConfig = useCallback((next: CardConfig) => {
+    setConfig((current) => {
+      setUndoStack((prev) => [...prev.slice(-29), current]);
+      setRedoStack([]);
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setConfig((current) => {
+        setRedoStack((r) => [current, ...r.slice(0, 29)]);
+        return last;
+      });
+      notify('info', 'Undid last change.');
+      return prev.slice(0, -1);
+    });
+  }, [notify]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[0];
+      setConfig((current) => {
+        setUndoStack((u) => [...u.slice(-29), current]);
+        return next;
+      });
+      notify('info', 'Redid change.');
+      return prev.slice(1);
+    });
+  }, [notify]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isMod = e.metaKey || e.ctrlKey;
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+      if (isMod && !inField && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  const pushRecent = (label: string, cfg: CardConfig) => {
+    setRecents((prev) => {
+      const filtered = prev.filter((item) => item.label !== label);
+      return [
+        { id: `rec-${Date.now()}`, label, timestamp: Date.now(), config: cfg },
+        ...filtered,
+      ].slice(0, 6);
+    });
+  };
+
+  const handleReset = () => {
+    applyConfig(DEFAULT_CARD_CONFIG);
+    setCardSide('front');
+    setEnvelopeOpen(true);
+    setReplaySignal((n) => n + 1);
+    notify('info', 'Reset card to Grand Tree Twilight default.');
+  };
+
+  const handleReplay = () => {
+    setEnvelopeOpen(false);
+    window.setTimeout(() => {
+      setEnvelopeOpen(true);
+      setReplaySignal((n) => n + 1);
+    }, 180);
+  };
 
   const handleOpenViewer = (target: CardConfig) => {
     try {
+      returnUrlRef.current = window.location.pathname;
       const shareUrl = buildShareUrl(target);
       window.history.pushState({}, '', shareUrl);
     } catch {
-      // Safe fallback if pushState is restricted
+      // Safe fallback
     }
     setViewerConfig(target);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
   const handleExitViewer = () => {
+    const savedReturn = returnUrlRef.current;
+    returnUrlRef.current = null;
     try {
       const url = new URL(window.location.href);
+      if (savedReturn) {
+        url.pathname = savedReturn;
+      }
       url.search = '';
       url.hash = '';
-      window.history.pushState({}, '', url.toString());
+      window.history.replaceState({}, '', url.toString());
     } catch {
       // Safe fallback
     }
@@ -83,37 +295,92 @@ export default function App() {
   };
 
   const handleSaveCard = () => {
-    const newRecord: SavedCardRecord = {
-      id: `card-${Date.now()}`,
+    const now = Date.now();
+    const record: SavedCardRecord = {
+      id: `card-${now}`,
       clientLabel: config.recipient.trim() || 'Untitled card',
       status: 'draft',
-      createdAt: Date.now(),
+      isFavorite: false,
+      createdAt: now,
+      updatedAt: now,
       config: { ...config },
     };
-    setSavedCards((prev) => [newRecord, ...prev]);
-    setSaveFeedback(true);
-    window.setTimeout(() => setSaveFeedback(false), 2000);
+    setSavedCards((prev) => [record, ...prev]);
+    pushRecent(`${record.clientLabel} (${config.occasion})`, config);
+    notify('success', `Saved card for ${record.clientLabel}.`);
   };
 
-  const handleApplyTemplate = (theme: CardTheme) => {
-    setConfig((prev) => ({
-      ...prev,
-      theme: theme.id,
-      occasion: theme.defaultOccasion,
-      subtitle: theme.defaultSubtitle,
-      snow: theme.defaultSnow,
-      sparkles: theme.defaultSparkles,
-    }));
+  const handleSelectTemplate = (template: CardTemplate) => {
+    const nextConfig: CardConfig = {
+      ...template.config,
+      recipient: config.recipient.trim() || template.config.recipient,
+      sender: config.sender.trim() || template.config.sender,
+    };
+    applyConfig(nextConfig);
+    pushRecent(template.name, nextConfig);
+    setCardSide('front');
     setEnvelopeOpen(true);
-    const el = document.getElementById('studio');
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setReplaySignal((n) => n + 1);
+    notify('success', `Loaded "${template.name}" into Studio.`);
+    navigate('/studio');
+  };
+
+  const handlePreviewTemplate = (template: CardTemplate) => {
+    pushRecent(template.name, template.config);
+    handleOpenViewer(template.config);
+  };
+
+  const handleSelectRecent = (cfg: CardConfig, label: string) => {
+    applyConfig(cfg);
+    setCardSide('front');
+    setEnvelopeOpen(true);
+    setReplaySignal((n) => n + 1);
+    notify('info', `Restored "${label}" in Studio.`);
+    navigate('/studio');
+  };
+
+  const handleToggleFavoriteTemplate = (templateId: string) => {
+    setFavoriteIds((prev) =>
+      prev.includes(templateId)
+        ? prev.filter((id) => id !== templateId)
+        : [...prev, templateId]
+    );
   };
 
   const handleLoadRecord = (record: SavedCardRecord) => {
-    setConfig({ ...record.config });
+    applyConfig({ ...record.config });
+    pushRecent(`${record.config.recipient} (${record.config.occasion})`, record.config);
+    setCardSide('front');
     setEnvelopeOpen(true);
-    const el = document.getElementById('studio');
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setReplaySignal((n) => n + 1);
+    notify('info', `Editing card for ${record.config.recipient}.`);
+    navigate('/studio');
+  };
+
+  const handleDuplicateRecord = (record: SavedCardRecord) => {
+    const now = Date.now();
+    const copy: SavedCardRecord = {
+      ...record,
+      id: `card-${now}`,
+      clientLabel: `${record.clientLabel} (Copy)`,
+      status: 'draft',
+      createdAt: now,
+      updatedAt: now,
+      config: {
+        ...record.config,
+        recipient: `${record.config.recipient} (Copy)`,
+      },
+    };
+    setSavedCards((prev) => [copy, ...prev]);
+    notify('success', `Duplicated card for ${record.config.recipient}.`);
+  };
+
+  const handleToggleSavedFavorite = (id: string) => {
+    setSavedCards((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, isFavorite: !item.isFavorite } : item
+      )
+    );
   };
 
   const handleToggleStatus = (id: string) => {
@@ -123,6 +390,7 @@ export default function App() {
           ? {
               ...item,
               status: item.status === 'delivered' ? 'draft' : 'delivered',
+              updatedAt: Date.now(),
             }
           : item
       )
@@ -131,288 +399,161 @@ export default function App() {
 
   const handleDeleteRecord = (id: string) => {
     setSavedCards((prev) => prev.filter((item) => item.id !== id));
+    notify('info', 'Saved card deleted from this browser.');
   };
 
-  // Pure full-screen recipient view when opened via shared ?card= link
+  const handleImportProjectToSaved = (importedConfig: CardConfig) => {
+    const now = Date.now();
+    const record: SavedCardRecord = {
+      id: `card-${now}`,
+      clientLabel: importedConfig.recipient.trim() || 'Imported card',
+      status: 'draft',
+      isFavorite: false,
+      createdAt: now,
+      updatedAt: now,
+      config: normalizeConfig(importedConfig),
+    };
+    setSavedCards((prev) => [record, ...prev]);
+    pushRecent(`${record.clientLabel} (Imported)`, record.config);
+    notify('success', `Imported "${record.clientLabel}" to Saved Cards.`);
+  };
+
+  const handleMoveExtraText = (id: string, x: number, y: number) => {
+    setConfig((prev) => ({
+      ...prev,
+      extraTexts: prev.extraTexts.map((t) => (t.id === id ? { ...t, x, y } : t)),
+    }));
+  };
+
+  const handleMoveSticker = (id: string, x: number, y: number) => {
+    setConfig((prev) => ({
+      ...prev,
+      stickers: prev.stickers.map((s) => (s.id === id ? { ...s, x, y } : s)),
+    }));
+  };
+
+  // Pure full-screen shared card viewer mode (preserves all ?card= and #card= links)
   if (viewerConfig) {
     return (
-      <CardExperience
-        config={viewerConfig}
-        mode="viewer"
-        onExitViewer={handleExitViewer}
-      />
+      <>
+        <CardExperience
+          config={viewerConfig}
+          mode="viewer"
+          onExitViewer={handleExitViewer}
+          onNotify={notify}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="no-print animate-toast-in fixed bottom-20 right-5 z-50 flex items-center gap-2 rounded-xl border border-[#D8B26E]/35 bg-[#081320]/95 px-4 py-2.5 text-xs font-medium text-[#F6F2E8] shadow-2xl backdrop-blur-xl"
+          >
+            {toast.tone === 'success' && <Check className="h-3.5 w-3.5 text-[#D8B26E]" />}
+            {toast.tone === 'error' && <AlertCircle className="h-3.5 w-3.5 text-red-300" />}
+            {toast.tone === 'info' && <Info className="h-3.5 w-3.5 text-[#B4D6EC]" />}
+            <span>{toast.message}</span>
+          </div>
+        )}
+      </>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#090E12] text-[#F5F2EA]">
-      {/* Strictly Compliant 3-Zone Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090E12]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-8 px-6 py-4 lg:px-10">
-          <a
-            href="#studio"
-            className="font-serif text-2xl font-semibold tracking-tight text-[#F5F2EA] whitespace-nowrap shrink-0"
-          >
-            Noel Atelier
-          </a>
-
-          <nav className="hidden items-center gap-7 text-sm font-medium text-[#9AA3A8] md:flex">
-            <a
-              href="#studio"
-              className="transition-colors hover:text-[#F5F2EA] whitespace-nowrap shrink-0"
-            >
-              Studio
-            </a>
-            <a
-              href="#templates"
-              className="transition-colors hover:text-[#F5F2EA] whitespace-nowrap shrink-0"
-            >
-              Templates
-            </a>
-            <a
-              href="#saved"
-              className="transition-colors hover:text-[#F5F2EA] whitespace-nowrap shrink-0"
-            >
-              Saved Cards
-            </a>
-            <a
-              href="#seller-kit"
-              className="transition-colors hover:text-[#F5F2EA] whitespace-nowrap shrink-0"
-            >
-              Seller Kit
-            </a>
-          </nav>
-
-          <button
-            type="button"
-            onClick={() => handleOpenViewer(config)}
-            className="rounded-lg bg-[#D8B26E] px-4 py-2 text-xs font-semibold text-[#0B1014] transition-colors hover:bg-[#EBD09C] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Preview Card
-          </button>
-        </div>
-      </header>
-
-      <main>
-        {/* Hero & Live Interactive Studio Split */}
-        <section
-          id="studio"
-          className="mx-auto max-w-[1280px] px-6 pb-20 pt-10 lg:px-10 lg:pt-12"
-        >
-          <div className="max-w-2xl">
-            <h1 className="font-serif text-[clamp(2.25rem,4vw,3.5rem)] font-medium leading-[1.08] tracking-tight text-[#F5F2EA]">
-              Custom animated holiday cards, delivered as a single link
-            </h1>
-            <p className="mt-3 text-base leading-relaxed text-[#9AA3A8]">
-              Personalize the name, message, falling snow, and twinkling fairy lights.
-              Copy one live link and send your client a full-screen card ready for
-              Christmas or New Year.
-            </p>
-          </div>
-
-          <div className="mt-8 grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
-            {/* Live Card Preview Stage (Dominant Anchor) */}
-            <div className="flex flex-col lg:col-span-7 xl:col-span-8">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1 rounded-lg bg-[#10171D] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewAspect('desktop')}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      previewAspect === 'desktop'
-                        ? 'bg-[#1D2730] text-[#F5F2EA]'
-                        : 'text-[#8C969C] hover:text-[#E2DED4]'
-                    }`}
-                  >
-                    <Monitor className="h-3.5 w-3.5" />
-                    <span>Desktop</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewAspect('mobile')}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      previewAspect === 'mobile'
-                        ? 'bg-[#1D2730] text-[#F5F2EA]'
-                        : 'text-[#8C969C] hover:text-[#E2DED4]'
-                    }`}
-                  >
-                    <Smartphone className="h-3.5 w-3.5" />
-                    <span>Mobile</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {config.envelopeReveal && (
-                    <button
-                      type="button"
-                      onClick={() => setEnvelopeOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#10171D] px-3 py-1.5 text-xs font-medium text-[#E2DED4] transition-colors hover:border-white/25 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {envelopeOpen ? (
-                        <>
-                          <Mail className="h-3.5 w-3.5 text-[#D8B26E]" />
-                          <span>Show envelope</span>
-                        </>
-                      ) : (
-                        <>
-                          <MailOpen className="h-3.5 w-3.5 text-[#D8B26E]" />
-                          <span>Open card</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEnvelopeOpen(false);
-                      window.setTimeout(() => setEnvelopeOpen(true), 180);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#10171D] px-3 py-1.5 text-xs font-medium text-[#9AA3A8] transition-colors hover:border-white/25 hover:text-[#F5F2EA] whitespace-nowrap shrink-0 cursor-pointer"
-                    title="Replay text reveal"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Replay</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex flex-1 items-center justify-center rounded-2xl border border-white/8 bg-[#0C1217] p-3 sm:p-5">
-                <CardExperience
-                  config={config}
-                  mode="preview"
-                  isEnvelopeOpen={envelopeOpen}
-                  onEnvelopeOpenChange={setEnvelopeOpen}
-                  previewAspect={previewAspect}
-                />
-              </div>
-            </div>
-
-            {/* Studio Editor Panel */}
-            <div className="lg:col-span-5 xl:col-span-4">
-              <StudioPanel
-                config={config}
-                onChange={setConfig}
-                onSaveCard={handleSaveCard}
-                onPreviewFullScreen={() => handleOpenViewer(config)}
-                saveFeedback={saveFeedback}
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* Curated Templates Collection */}
-        <section
-          id="templates"
-          className="mx-auto max-w-[1280px] border-t border-white/10 px-6 py-20 lg:px-10"
-        >
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <h2 className="font-serif text-3xl font-medium tracking-tight text-[#F5F2EA] sm:text-4xl">
-                Curated seasonal scenes
-              </h2>
-              <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#9AA3A8]">
-                Select any backdrop to load its lighting, snowfall, and typography
-                pairing directly into the studio.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-2">
-            {CARD_THEMES.map((theme) => {
-              const active = config.theme === theme.id;
-              return (
-                <button
-                  key={theme.id}
-                  type="button"
-                  onClick={() => handleApplyTemplate(theme)}
-                  className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition-all cursor-pointer ${
-                    active
-                      ? 'border-[#D8B26E]/70 bg-[#141D24]'
-                      : 'border-white/10 bg-[#10171D] hover:border-white/25'
-                  }`}
-                >
-                  <div
-                    className="relative aspect-[16/9] w-full overflow-hidden"
-                    style={{ backgroundImage: theme.fallbackGradient }}
-                  >
-                    <img
-                      src={theme.imageUrl}
-                      alt={theme.name}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-                    />
-                    <div className={`absolute inset-0 ${theme.scrimClass}`} />
-                    <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-                      <span className="text-[11px] tracking-[0.22em] text-[#E8CF9C]">
-                        {theme.defaultSubtitle}
-                      </span>
-                      <span className="mt-2 font-serif text-3xl font-medium text-[#FBF9F4] sm:text-4xl">
-                        {theme.defaultOccasion},{' '}
-                        <span className="italic" style={{ color: theme.accentHex }}>
-                          Emma
-                        </span>
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex flex-1 flex-col justify-between p-5">
-                    <div>
-                      <div className="flex items-baseline justify-between gap-4">
-                        <h3 className="font-serif text-2xl font-medium text-[#F5F2EA]">
-                          {theme.name}
-                        </h3>
-                        <span className="text-xs text-[#9AA3A8] whitespace-nowrap">
-                          {theme.seasonLabel}
-                        </span>
-                      </div>
-                      <p className="mt-2 text-sm leading-relaxed text-[#9AA3A8]">
-                        {theme.description}
-                      </p>
-                    </div>
-                    <span className="mt-4 inline-flex items-center text-xs font-medium text-[#D8B26E] transition-colors group-hover:text-[#EBD09C]">
-                      {active ? 'Active in studio' : 'Use this scene'}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Saved Client Cards */}
-        <SavedCardsSection
-          records={savedCards}
-          onLoad={handleLoadRecord}
-          onPreview={(record) => handleOpenViewer(record.config)}
-          onToggleStatus={handleToggleStatus}
-          onDelete={handleDeleteRecord}
+    <SiteLayout
+      pageSnowOn={pageSnowOn}
+      onTogglePageSnow={() => setPageSnowOn((v) => !v)}
+      onPreviewCurrent={() => handleOpenViewer(config)}
+      toast={toast}
+    >
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <HomePage
+              favoriteIds={favoriteIds}
+              pageSnowOn={pageSnowOn}
+              onTogglePageSnow={() => setPageSnowOn((v) => !v)}
+              onToggleFavorite={handleToggleFavoriteTemplate}
+              onUseTemplate={handleSelectTemplate}
+              onPreviewTemplate={handlePreviewTemplate}
+            />
+          }
         />
+        <Route
+          path="/studio"
+          element={
+            <StudioPage
+              config={config}
+              cardSide={cardSide}
+              onCardSideChange={setCardSide}
+              envelopeOpen={envelopeOpen}
+              onEnvelopeOpenChange={setEnvelopeOpen}
+              replaySignal={replaySignal}
+              onReplay={handleReplay}
+              canUndo={undoStack.length > 0}
+              canRedo={redoStack.length > 0}
+              onChange={applyConfig}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onReset={handleReset}
+              onSaveCard={handleSaveCard}
+              onPreviewFullScreen={() => handleOpenViewer(config)}
+              onMoveExtraText={handleMoveExtraText}
+              onMoveSticker={handleMoveSticker}
+              onNotify={notify}
+            />
+          }
+        />
+        <Route
+          path="/templates"
+          element={
+            <TemplatesPage
+              activeTemplateId={config.templateId}
+              favoriteIds={favoriteIds}
+              recents={recents}
+              onToggleFavorite={handleToggleFavoriteTemplate}
+              onSelectTemplate={handleSelectTemplate}
+              onPreviewTemplate={handlePreviewTemplate}
+              onSelectRecent={handleSelectRecent}
+            />
+          }
+        />
+        <Route
+          path="/saved"
+          element={
+            <SavedCardsPage
+              records={savedCards}
+              onLoad={handleLoadRecord}
+              onPreview={(record) => handleOpenViewer(record.config)}
+              onDuplicate={handleDuplicateRecord}
+              onToggleFavorite={handleToggleSavedFavorite}
+              onToggleStatus={handleToggleStatus}
+              onDelete={handleDeleteRecord}
+              onImportProject={handleImportProjectToSaved}
+              onNotify={notify}
+            />
+          }
+        />
+        <Route
+          path="/seller-kit"
+          element={
+            <SellerKitPage
+              onPreviewSample={(sampleConfig) => handleOpenViewer(sampleConfig)}
+              onNotify={notify}
+            />
+          }
+        />
+        <Route path="/contact" element={<ContactPage onNotify={notify} />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </SiteLayout>
+  );
+}
 
-        {/* Fiverr & Upwork Seller Kit */}
-        <SellerKitSection />
-      </main>
-
-      <footer className="border-t border-white/10">
-        <div className="mx-auto flex max-w-[1280px] flex-col items-center justify-between gap-4 px-6 py-8 text-xs text-[#8C969C] sm:flex-row lg:px-10">
-          <span className="font-serif text-base font-medium text-[#E2DED4]">
-            Noel Atelier
-          </span>
-          <div className="flex items-center gap-6">
-            <a href="#studio" className="transition-colors hover:text-[#F5F2EA]">
-              Studio
-            </a>
-            <a href="#templates" className="transition-colors hover:text-[#F5F2EA]">
-              Templates
-            </a>
-            <a href="#saved" className="transition-colors hover:text-[#F5F2EA]">
-              Saved Cards
-            </a>
-            <a href="#seller-kit" className="transition-colors hover:text-[#F5F2EA]">
-              Seller Kit
-            </a>
-          </div>
-          <span>Personalized holiday greeting studio</span>
-        </div>
-      </footer>
-    </div>
+export default function App() {
+  return (
+    <BrowserRouter basename={getRouterBasename()}>
+      <NoelAtelierShell />
+    </BrowserRouter>
   );
 }

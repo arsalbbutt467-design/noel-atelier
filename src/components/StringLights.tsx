@@ -1,5 +1,6 @@
 interface StringLightsProps {
   visible: boolean;
+  animated?: boolean;
   palette?: string[];
 }
 
@@ -25,6 +26,7 @@ const BULB_POSITIONS = [
 
 export function StringLights({
   visible,
+  animated = true,
   palette = ['#FFE6B0', '#F5C469', '#FFF2D6'],
 }: StringLightsProps) {
   if (!visible) return null;
@@ -49,16 +51,16 @@ export function StringLights({
           </filter>
         </defs>
 
-        {/* Draped dark brass garland wire */}
         <path
           d="M -10 8 Q 200 66 392 14 Q 600 84 808 14 Q 1000 66 1210 8"
           fill="none"
-          stroke="rgba(216, 178, 110, 0.32)"
+          stroke="rgba(216, 178, 110, 0.34)"
           strokeWidth="1.25"
         />
 
         {BULB_POSITIONS.map((b, idx) => {
           const color = palette[idx % palette.length];
+          const animClass = animated ? b.cls : '';
           return (
             <g key={b.x}>
               <line
@@ -66,7 +68,7 @@ export function StringLights({
                 y1={b.y - 5}
                 x2={b.x}
                 y2={b.y}
-                stroke="rgba(216, 178, 110, 0.4)"
+                stroke="rgba(216, 178, 110, 0.42)"
                 strokeWidth="1"
               />
               <circle
@@ -74,8 +76,8 @@ export function StringLights({
                 cy={b.y + 3}
                 r={b.size + 4.5}
                 fill={color}
-                opacity="0.18"
-                className={b.cls}
+                opacity="0.2"
+                className={animClass}
                 style={{ transformOrigin: `${b.x}px ${b.y + 3}px` }}
               />
               <circle
@@ -84,7 +86,7 @@ export function StringLights({
                 r={b.size}
                 fill={color}
                 filter="url(#warmGlow)"
-                className={b.cls}
+                className={animClass}
                 style={{ transformOrigin: `${b.x}px ${b.y + 3}px` }}
               />
             </g>

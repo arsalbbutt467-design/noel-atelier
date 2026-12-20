@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
-import type { SnowIntensity } from '../types/card';
+import type { PerformanceMode, SnowIntensity } from '../types/card';
 
 interface HolidayCanvasProps {
   snow: SnowIntensity;
   sparkles: boolean;
-  fireworkMode?: boolean;
+  fireworks: boolean;
+  enabled: boolean;
+  performanceMode?: PerformanceMode;
   accentHex?: string;
 }
 
@@ -42,7 +44,9 @@ interface SparkParticle {
 export function HolidayCanvas({
   snow,
   sparkles,
-  fireworkMode = false,
+  fireworks,
+  enabled,
+  performanceMode = 'standard',
   accentHex = '#EBD09C',
 }: HolidayCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -56,6 +60,9 @@ export function HolidayCanvas({
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isLite =
+      performanceMode === 'lite' ||
+      (typeof window !== 'undefined' && window.innerWidth < 640);
 
     let rafId = 0;
     let width = 0;
@@ -67,15 +74,24 @@ export function HolidayCanvas({
     const dust: GoldDust[] = [];
     const sparks: SparkParticle[] = [];
 
+    const active = enabled && !prefersReduced;
     const snowCount =
-      snow === 'off' || prefersReduced ? 0 : snow === 'heavy' ? 115 : 58;
-    const dustCount = sparkles && !prefersReduced ? 36 : 0;
+      !active || snow === 'off'
+        ? 0
+        : snow === 'heavy'
+          ? isLite
+            ? 56
+            : 120
+          : isLite
+            ? 28
+            : 58;
+    const dustCount = active && sparkles ? (isLite ? 16 : 38) : 0;
 
     const resize = () => {
       const parent = canvas.parentElement;
       if (!parent) return;
       const rect = parent.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, isLite ? 1.5 : 2);
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
       canvas.width = Math.floor(width * dpr);
@@ -90,9 +106,9 @@ export function HolidayCanvas({
         flakes.push({
           x: Math.random() * width,
           y: Math.random() * height,
-          radius: 0.9 + depth * (snow === 'heavy' ? 3.2 : 2.5),
-          speedY: 0.35 + depth * (snow === 'heavy' ? 1.5 : 0.95),
-          driftAmp: 0.25 + depth * 0.75,
+          radius: 0.9 + depth * (snow === 'heavy' ? 3.2 : 2.4),
+          speedY: 0.35 + depth * (snow === 'heavy' ? 1.5 : 0.92),
+          driftAmp: 0.25 + depth * 0.72,
           driftFreq: 0.008 + Math.random() * 0.015,
           phase: Math.random() * Math.PI * 2,
           alpha: 0.28 + depth * 0.62,
@@ -105,36 +121,33 @@ export function HolidayCanvas({
           x: Math.random() * width,
           y: Math.random() * height,
           radius: 0.8 + Math.random() * 1.9,
-          speedY: -0.14 - Math.random() * 0.25,
+          speedY: -0.14 - Math.random() * 0.24,
           phase: Math.random() * Math.PI * 2,
-          alpha: 0.22 + Math.random() * 0.55,
+          alpha: 0.24 + Math.random() * 0.56,
         });
       }
     };
 
     const spawnFirework = () => {
-      const originX = width * (0.14 + Math.random() * 0.72);
-      // Keep bursts away from center text band so text stays effortless to read
-      const adjustedX =
-        originX > width * 0.32 && originX < width * 0.68
-          ? Math.random() > 0.5
-            ? width * (0.12 + Math.random() * 0.18)
-            : width * (0.7 + Math.random() * 0.18)
-          : originX;
+      const side =
+        Math.random() > 0.5
+          ? 0.14 + Math.random() * 0.14
+          : 0.72 + Math.random() * 0.14;
+      const originX = width * side;
       const originY = height * (0.16 + Math.random() * 0.28);
-      const count = 26 + Math.floor(Math.random() * 14);
+      const count = isLite ? 16 : 28;
       const palette = [accentHex, '#FFF4D8', '#F2C97D'];
 
       for (let i = 0; i < count; i += 1) {
         const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.22;
-        const speed = 0.65 + Math.random() * 1.85;
+        const speed = 0.65 + Math.random() * 1.8;
         sparks.push({
-          x: adjustedX,
+          x: originX,
           y: originY,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
           life: 0,
-          maxLife: 62 + Math.random() * 34,
+          maxLife: 60 + Math.random() * 34,
           size: 1.0 + Math.random() * 1.5,
           color: palette[i % palette.length],
         });
@@ -147,16 +160,19 @@ export function HolidayCanvas({
       ro.observe(canvas.parentElement);
     }
 
+    if (!active) {
+      ctx.clearRect(0, 0, width, height);
+      return () => ro.disconnect();
+    }
+
     const draw = () => {
       time += 1;
       ctx.clearRect(0, 0, width, height);
 
-      // Layered soft snowfall
       for (let i = 0; i < flakes.length; i += 1) {
         const f = flakes[i];
         f.y += f.speedY;
         f.x += Math.sin(time * f.driftFreq + f.phase) * f.driftAmp;
-
         if (f.y > height + 8) {
           f.y = -8;
           f.x = Math.random() * width;
@@ -170,7 +186,6 @@ export function HolidayCanvas({
         ctx.fill();
       }
 
-      // Shimmering warm champagne dust
       for (let i = 0; i < dust.length; i += 1) {
         const d = dust[i];
         d.y += d.speedY;
@@ -186,9 +201,8 @@ export function HolidayCanvas({
         ctx.fill();
       }
 
-      // Subtle New Year firework bursts around edges
-      if (sparkles && fireworkMode && !prefersReduced) {
-        if (time - lastBurst > 130) {
+      if (fireworks) {
+        if (time === 12 || time - lastBurst > (isLite ? 160 : 108)) {
           spawnFirework();
           lastBurst = time;
         }
@@ -209,14 +223,12 @@ export function HolidayCanvas({
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.size * opacity + 0.35, 0, Math.PI * 2);
         ctx.fillStyle = s.color;
-        ctx.globalAlpha = opacity * 0.85;
+        ctx.globalAlpha = opacity * 0.88;
         ctx.fill();
         ctx.globalAlpha = 1;
       }
 
-      if (!prefersReduced) {
-        rafId = window.requestAnimationFrame(draw);
-      }
+      rafId = window.requestAnimationFrame(draw);
     };
 
     draw();
@@ -225,7 +237,7 @@ export function HolidayCanvas({
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [snow, sparkles, fireworkMode, accentHex]);
+  }, [snow, sparkles, fireworks, enabled, performanceMode, accentHex]);
 
   return (
     <canvas
